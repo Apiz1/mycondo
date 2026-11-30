@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\V1\VisitorController;
 use App\Http\Controllers\Api\V1\GateController;
 use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\UserController;
+use App\Http\Controllers\Api\V1\UnitTypeController;
 
     Route::post('/webhooks/billplz', BillplzWebhookController::class)
         ->middleware('throttle:60,1')
@@ -84,6 +85,7 @@ Route::prefix('v1')->group(function () {
             Route::post('/bookings/{booking}/approve', [BookingController::class, 'approve']);
             Route::post('/bookings/{booking}/reject', [BookingController::class, 'reject']);
             Route::patch('/complaints/{complaint}/status', [ComplaintController::class, 'updateStatus']);
+            Route::get('/unit-types', [UnitTypeController::class, 'index']);
         });
 
         Route::middleware(['role:security', 'throttle:30,1'])->prefix('gate')->group(function () {
