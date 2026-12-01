@@ -13,7 +13,7 @@ class StoreUnitRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return false;
+        return true;
     }
 
     /**
@@ -24,11 +24,11 @@ class StoreUnitRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'unit_type_id' => ['required', 'exists:unit_types,id'],
+            'unit_type_id' => ['required', 'integer', 'exists:unit_types,id'],
             'block' => ['nullable', 'string', 'max:20'],
             'unit_number' => [
                 'required', 'string', 'max:20',
-                Rule::unique('units')->where(fn ($q) => $q->where('block', $this->block)),
+                Rule::unique('units', 'unit_number')->where('block', $this->input('block')),
             ],
         ];
     }
