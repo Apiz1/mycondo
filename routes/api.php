@@ -20,6 +20,7 @@ use App\Http\Controllers\Api\V1\GateController;
 use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\UserController;
 use App\Http\Controllers\Api\V1\UnitTypeController;
+use App\Http\Controllers\Api\V1\PasswordController;
 
     Route::post('/webhooks/billplz', BillplzWebhookController::class)
         ->middleware('throttle:60,1')
@@ -43,6 +44,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/activity-logs', [ActivityLogController::class, 'index'])->middleware('role:admin');
         Route::get('/bookings', [BookingController::class, 'index'])->middleware('role:resident,committee');
         Route::post('/bookings/{booking}/cancel', [BookingController::class, 'cancel'])->middleware('role:resident,committee');
+        Route::patch('/me/password', [PasswordController::class, 'update'])->middleware('throttle:5,1');
 
         // any logged-in role
         Route::get('/facilities', [FacilityController::class, 'index']);
