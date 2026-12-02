@@ -21,11 +21,16 @@ use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\UserController;
 use App\Http\Controllers\Api\V1\UnitTypeController;
 use App\Http\Controllers\Api\V1\PasswordController;
+use App\Http\Controllers\Api\StripeWebhookController;
+use App\Http\Controllers\Api\V1\StripePaymentController;
 
     Route::post('/webhooks/billplz', BillplzWebhookController::class)
         ->middleware('throttle:60,1')
         ->name('billplz.callback');
 
+    Route::post('/webhooks/stripe', StripeWebhookController::class)
+        ->middleware('throttle:60,1')
+        ->name('stripe.callback');
 
 Route::prefix('v1')->group(function () {
     Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
@@ -41,6 +46,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/announcements', [AnnouncementController::class, 'index']);
         Route::get('/announcements/{announcement}', [AnnouncementController::class, 'show']);
         Route::post('/invoices/{invoice}/pay/billplz', [BillplzPaymentController::class, 'store'])->middleware('role:resident');
+        Route::post('/invoices/{invoice}/pay/stripe', [StripePaymentController::class, 'store'])->middleware('role:resident');
         Route::get('/activity-logs', [ActivityLogController::class, 'index'])->middleware('role:admin');
         Route::get('/bookings', [BookingController::class, 'index'])->middleware('role:resident,committee');
         Route::post('/bookings/{booking}/cancel', [BookingController::class, 'cancel'])->middleware('role:resident,committee');

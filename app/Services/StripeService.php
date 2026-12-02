@@ -1,0 +1,77 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Invoice;
+use App\Models\Payment;
+use App\Models\User;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Http;
+use RuntimeException;
+
+class StripeService
+{
+    public function createCheckoutSession(Payment $payment, Invoice $invoice, User $user): array
+    {
+        try {
+            $response = Http::withToken(config('services.stripe.secret'))
+                ->asForm()
+                ->post('https://api.stripe.com/v1/checkout/sessions', [
+                    'mode' => 'payment',
+                    'client_reference_id' => (string) $payment->id,
+                    'customer_email' => $user->email,
+                    'success_url' => config('services.stripe.success_url'),
+                    'cancel_url' => config('services.stripe.cancel_url'),
+                    'line_items' => [[
+                        'quantity' => 1,
+                        'price_data' => [
+                            'currency' => 'myr',
+                            'unit_amount' => (int) round(((float) $payment->amount) * 100),
+                            'product_data' => ['name' => "Maintenance fee #{$invoice->id}"],
+                        ],
+                    ]],
+                ]);
+        } catch (ConnectionException $e) {
+            throw new RuntimeException('Stripe is unreachable.', 0, $e);
+        }
+
+        // RuntimeException is what your controller already turns into a 502
+        if ($response->failed()) {
+            throw new RuntimeException('Stripe checkout session failed: '.$response->body());
+        }
+
+        return $response->json(); // contains 'id' and 'url'
+    }
+
+    public function verifySignature(string $payload, ?string $header, int $tolerance = 300): bool
+    {
+        if (! $header) {
+            return false;
+        }
+
+        $timestamp = null;
+        $signatures = [];
+        foreach (explode(',', $header) as $item) {
+            [$key, $value] = array_pad(explode('=', $item, 2), 2, null);
+            if ($key === 't') {
+                $timestamp = $value;
+            } elseif ($key === 'v1') {
+                $signatures[] = $value;
+            }
+        }
+
+        if (! $timestamp || ! $signatures || abs(time() - (int) $timestamp) > $tolerance) {
+            return false;
+        }
+
+        $expected = hash_hmac('sha256', "{$timestamp}.{$payload}", config('services.stripe.webhook_secret'));
+
+        foreach ($signatures as $signature) {
+            if (hash_equals($expected, $signature)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

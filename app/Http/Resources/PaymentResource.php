@@ -31,10 +31,10 @@ class PaymentResource extends JsonResource
             ]),
             'invoice' => new InvoiceResource($this->whenLoaded('invoice')),
             'payment_url' => $this->when(
-                $this->billplz_url
+                ($this->billplz_url || $this->stripe_url)
                     && $this->status === PaymentStatus::Pending
                     && $request->user()?->id === $this->paid_by,
-                $this->billplz_url
+                $this->billplz_url ?: $this->stripe_url
             ),
         ];
     }
