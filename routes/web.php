@@ -1,7 +1,31 @@
-<?php
-
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
-    return view('welcome');
+Route::get('/payments/return', function (Request $request) {
+    $cancelled = $request->query('status') === 'cancelled'; // only two possible values, so no escaping needed
+    $title = $cancelled ? 'Payment cancelled' : 'Payment received';
+    $message = $cancelled
+        ? 'No charge was made.'
+        : 'Thank you. Your invoice will show as paid in a few seconds.';
+    $link = 'mycondo://payments/return?status=' . ($cancelled ? 'cancelled' : 'success');
+
+    return response(<<<HTML
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{$title}</title>
+<style>
+body{font-family:system-ui,sans-serif;text-align:center;padding:48px 24px}
+a{display:inline-block;margin-top:24px;padding:12px 20px;background:#2563eb;color:#fff;border-radius:8px;text-decoration:none}
+</style>
+</head>
+<body>
+<h1>{$title}</h1>
+<p>{$message}</p>
+<a href="{$link}">Return to MyCondo</a>
+</body>
+</html>
+HTML);
 });
