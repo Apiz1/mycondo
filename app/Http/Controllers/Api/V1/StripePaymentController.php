@@ -21,8 +21,12 @@ class StripePaymentController extends Controller
     {
         Gate::authorize('pay', $invoice);
 
+        $client = $request->validate([
+        'client' => ['sometimes', 'in:web,mobile'],
+        ])['client'] ?? 'web';
+
         try {
-            return DB::transaction(function () use ($request, $invoice, $stripe) {
+            return DB::transaction(function () use ($request, $invoice, $stripe, $client) {
                 $invoice = Invoice::with('unit')->whereKey($invoice->id)->lockForUpdate()->first();
 
                 if ($invoice->status === InvoiceStatus::Paid) {
@@ -46,7 +50,7 @@ class StripePaymentController extends Controller
                     'status' => PaymentStatus::Pending,
                 ]);
 
-                $session = $stripe->createCheckoutSession($payment, $invoice, $request->user());
+                $session = $stripe->createCheckoutSession($payment, $invoice, $request->user(), $client);
 
                 $payment->update([
                     'stripe_session_id' => $session['id'],

@@ -11,7 +11,7 @@ use RuntimeException;
 
 class StripeService
 {
-    public function createCheckoutSession(Payment $payment, Invoice $invoice, User $user): array
+    public function createCheckoutSession(Payment $payment, Invoice $invoice, User $user, string $client = 'web'): array
     {
         try {
             $response = Http::withToken(config('services.stripe.secret'))
@@ -20,8 +20,8 @@ class StripeService
                     'mode' => 'payment',
                     'client_reference_id' => (string) $payment->id,
                     'customer_email' => $user->email,
-                    'success_url' => config('services.stripe.success_url'),
-                    'cancel_url' => config('services.stripe.cancel_url'),
+                    'success_url' => \App\Support\PaymentReturnUrls::success($client, $invoice->id),
+                    'cancel_url' => \App\Support\PaymentReturnUrls::cancel($client, $invoice->id),
                     'line_items' => [[
                         'quantity' => 1,
                         'price_data' => [

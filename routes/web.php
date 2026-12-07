@@ -1,8 +1,13 @@
+<?php
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
+Route::get('/', fn () => response()->json(['name' => 'MyCondo API']));
 Route::get('/payments/return', function (Request $request) {
-    $cancelled = $request->query('status') === 'cancelled'; // only two possible values, so no escaping needed
+    // CHANGED: also treat a failed Billplz payment as cancelled
+    $cancelled = $request->query('status') === 'cancelled'
+        || data_get($request->query(), 'billplz.paid') === 'false';
+
     $title = $cancelled ? 'Payment cancelled' : 'Payment received';
     $message = $cancelled
         ? 'No charge was made.'

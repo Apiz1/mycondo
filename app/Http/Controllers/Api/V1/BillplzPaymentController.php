@@ -21,8 +21,12 @@ class BillplzPaymentController extends Controller
     {
         Gate::authorize('pay', $invoice);
 
+        $client = $request->validate([
+            'client' => ['sometimes', 'in:web,mobile'],
+        ])['client'] ?? 'web';
+
         try {
-            return DB::transaction(function () use ($request, $invoice, $billplz) {
+            return DB::transaction(function () use ($request, $invoice, $billplz, $client) {
                 $invoice = Invoice::with('unit')->whereKey($invoice->id)->lockForUpdate()->first();
 
                 if ($invoice->status === InvoiceStatus::Paid) {
@@ -46,15 +50,14 @@ class BillplzPaymentController extends Controller
                     'status' => PaymentStatus::Pending,
                 ]);
 
-                $bill = $billplz->createBill($payment, $invoice, $request->user());
+                $bill = $billplz->createBill($payment, $invoice, $request->user(), $client);
 
                 $payment->update([
                     'billplz_bill_id' => $bill['id'],
                     'billplz_url' => $bill['url'],
                 ]);
-                
-                ActivityLog::record('payment.billplz_started', "Online payment started for invoice #{$invoice->id}", $payment);
 
+                ActivityLog::record('payment.billplz_started', "Online payment started for invoice #{$invoice->id}", $payment);
 
                 return new PaymentResource($payment);
             });
