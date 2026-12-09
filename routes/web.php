@@ -27,12 +27,14 @@ Route::get('/payments/return', function (Request $request) {
 <style>
 body{font-family:system-ui,sans-serif;text-align:center;padding:48px 24px}
 a{display:inline-block;margin-top:24px;padding:12px 20px;background:#2563eb;color:#fff;border-radius:8px;text-decoration:none}
+.hint{color:#738096;font-size:13px;margin-top:20px}
 </style>
 </head>
 <body>
 <h1>{$title}</h1>
 <p>{$message}</p>
 <a href="{$link}">Return to MyCondo</a>
+<p class="hint">If nothing happens, close this window to go back to the app.</p>
 </body>
 </html>
 HTML);
