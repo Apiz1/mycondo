@@ -5,8 +5,11 @@ use Illuminate\Support\Facades\Route;
 Route::get('/', fn () => response()->json(['name' => 'MyCondo API']));
 Route::get('/payments/return', function (Request $request) {
     // CHANGED: also treat a failed Billplz payment as cancelled
+        // Stripe sends ?status=...; Billplz sends billplz[paid]=true|false.
+    // Only this boolean decides the page, so nothing from the URL is ever printed.
+    $billplz = $request->query('billplz');
     $cancelled = $request->query('status') === 'cancelled'
-        || data_get($request->query(), 'billplz.paid') === 'false';
+        || (is_array($billplz) && ($billplz['paid'] ?? null) !== 'true');
 
     $title = $cancelled ? 'Payment cancelled' : 'Payment received';
     $message = $cancelled
