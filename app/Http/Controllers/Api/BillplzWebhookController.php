@@ -12,10 +12,11 @@ use App\Notifications\PaymentReviewed;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use App\Services\PaymentSettlement;
 
 class BillplzWebhookController extends Controller
 {
-    public function __invoke(Request $request, BillplzService $billplz)
+    public function __invoke(Request $request, BillplzService $billplz, PaymentSettlement $settlement)
     {
         $params = $request->post();
 
@@ -34,51 +35,18 @@ class BillplzWebhookController extends Controller
 
         $paid = ($params['paid'] ?? 'false') === 'true' && ($params['state'] ?? '') === 'paid';
 
-        DB::transaction(function () use ($params, $paid) {
-            $payment = Payment::where('billplz_bill_id', $params['id'] ?? null)
-                ->lockForUpdate()
-                ->first();
+            DB::transaction(function () use ($params, $paid, $settlement) {
+                $payment = Payment::where('billplz_bill_id', $params['id'] ?? null)
+                    ->lockForUpdate()
+                    ->first();
 
-            // Unknown bill or already handled: acknowledge so Billplz stops retrying
-            if (! $payment || $payment->status !== PaymentStatus::Pending || ! $paid) {
-                return;
-            }
+                // Unknown bill or not a paid callback: acknowledge so Billplz stops retrying
+                if (! $payment || ! $paid) {
+                    return;
+                }
 
-            $paidSen = (int) ($params['paid_amount'] ?? 0);
-            $expectedSen = (int) round(((float) $payment->amount) * 100);
-
-            if ($paidSen !== $expectedSen) {
-                Log::error('Billplz callback: amount mismatch', [
-                    'payment' => $payment->id,
-                    'expected' => $expectedSen,
-                    'received' => $paidSen,
-                ]);
-
-                ActivityLog::record(
-                    'security.amount_mismatch',
-                    "Payment amount mismatch for payment #{$payment->id}",
-                    $payment,
-                    ['expected' => $expectedSen, 'received' => $paidSen],
-                );
-
-                return; // leave pending for the committee to look at
-            }
-
-            $payment->update([
-                'status' => PaymentStatus::Approved,
-                'verified_at' => now(),
-            ]);
-
-            $payment->invoice()->update(['status' => InvoiceStatus::Paid->value]);
-
-            ActivityLog::record(
-                'payment.billplz_paid',
-                "Billplz payment received for payment #{$payment->id}",
-                $payment,
-            );
-
-            $payment->payer->notify(new PaymentReviewed($payment));
-        });
+                $settlement->settle($payment, (int) ($params['paid_amount'] ?? 0), 'billplz');
+            });
 
         return response()->json(['status' => 'ok']);
     }

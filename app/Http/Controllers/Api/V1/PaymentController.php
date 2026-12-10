@@ -16,6 +16,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
+use App\Services\OnlinePaymentCanceller;
+use RuntimeException;
 
 
 class PaymentController extends Controller
@@ -50,6 +52,31 @@ class PaymentController extends Controller
         });
     }
 
+    public function cancel(Request $request, Payment $payment, OnlinePaymentCanceller $canceller)
+    {
+        Gate::authorize('pay', $payment->invoice);
+
+        if (! in_array($payment->method, [PaymentMethod::Billplz, PaymentMethod::Stripe], true)) {
+            return response()->json(['message' => 'Only online payments can be cancelled.'], 409);
+        }
+
+        try {
+            $cancelled = $canceller->cancel($payment, 'Cancelled by the resident');
+        } catch (RuntimeException $e) {
+            report($e);
+
+            return response()->json(['message' => 'The payment gateway is unavailable. Please try again.'], 502);
+        }
+
+        if (! $cancelled) {
+            return response()->json([
+                'message' => 'This payment can no longer be cancelled. If you have already paid, it will be confirmed shortly.',
+            ], 409);
+        }
+
+        return new PaymentResource($payment->refresh());
+    }
+
     public function index(Request $request)
     {
         $payments = Payment::with(['payer', 'invoice.unit.unitType'])
@@ -74,6 +101,10 @@ class PaymentController extends Controller
 
             if ($payment->status !== PaymentStatus::Pending) {
                 return response()->json(['message' => 'This payment has already been reviewed.'], 409);
+            }
+
+             if ($payment->method !== PaymentMethod::Transfer) {
+                return response()->json(['message' => 'Online payments are confirmed automatically by the payment gateway.'], 409);
             }
 
             $payment->update([
@@ -103,6 +134,10 @@ class PaymentController extends Controller
 
             if ($payment->status !== PaymentStatus::Pending) {
                 return response()->json(['message' => 'This payment has already been reviewed.'], 409);
+            }
+
+            if ($payment->method !== PaymentMethod::Transfer) {
+                return response()->json(['message' => 'Online payments are confirmed automatically by the payment gateway.'], 409);
             }
 
             $payment->update([

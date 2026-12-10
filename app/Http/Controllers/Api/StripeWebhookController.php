@@ -12,10 +12,11 @@ use App\Services\StripeService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use App\Services\PaymentSettlement;
 
 class StripeWebhookController extends Controller
 {
-    public function __invoke(Request $request, StripeService $stripe)
+    public function __invoke(Request $request, BillplzService $billplz, PaymentSettlement $settlement)
     {
         $payload = $request->getContent();
 
@@ -45,51 +46,17 @@ class StripeWebhookController extends Controller
             return response()->json(['status' => 'ignored']);
         }
 
-        DB::transaction(function () use ($session) {
-            $payment = Payment::where('stripe_session_id', $session['id'] ?? null)
-                ->lockForUpdate()
-                ->first();
+            DB::transaction(function () use ($session, $settlement) {
+                $payment = Payment::where('stripe_session_id', $session['id'] ?? null)
+                    ->lockForUpdate()
+                    ->first();
 
-            // Unknown session or already handled
-            if (! $payment || $payment->status !== PaymentStatus::Pending) {
-                return;
-            }
+                if (! $payment) {
+                    return;
+                }
 
-            $paidSen = (int) ($session['amount_total'] ?? 0);
-            $expectedSen = (int) round(((float) $payment->amount) * 100);
-
-            if ($paidSen !== $expectedSen) {
-                Log::error('Stripe webhook: amount mismatch', [
-                    'payment' => $payment->id,
-                    'expected' => $expectedSen,
-                    'received' => $paidSen,
-                ]);
-
-                ActivityLog::record(
-                    'security.amount_mismatch',
-                    "Payment amount mismatch for payment #{$payment->id}",
-                    $payment,
-                    ['expected' => $expectedSen, 'received' => $paidSen],
-                );
-
-                return;
-            }
-
-            $payment->update([
-                'status' => PaymentStatus::Approved,
-                'verified_at' => now(),
-            ]);
-
-            $payment->invoice()->update(['status' => InvoiceStatus::Paid->value]);
-
-            ActivityLog::record(
-                'payment.stripe_paid',
-                "Stripe payment received for payment #{$payment->id}",
-                $payment,
-            );
-
-            $payment->payer->notify(new PaymentReviewed($payment));
-        });
+                $settlement->settle($payment, (int) ($session['amount_total'] ?? 0), 'stripe');
+            });
 
         return response()->json(['status' => 'ok']);
     }

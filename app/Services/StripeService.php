@@ -74,4 +74,37 @@ class StripeService
 
         return false;
     }
+
+        /**
+     * Expires an open Checkout Session. Returns true if it is now expired (or already was),
+     * false if the customer has completed it, so it cannot be cancelled.
+     */
+    public function voidCheckoutSession(string $sessionId): bool
+    {
+        try {
+            $expire = Http::withToken(config('services.stripe.secret'))
+                ->asForm()
+                ->post("https://api.stripe.com/v1/checkout/sessions/{$sessionId}/expire");
+
+            if ($expire->successful()) {
+                return true;
+            }
+
+            // Not expirable: ask Stripe why (already expired, or already completed)
+            $session = Http::withToken(config('services.stripe.secret'))
+                ->get("https://api.stripe.com/v1/checkout/sessions/{$sessionId}");
+        } catch (ConnectionException $e) {
+            throw new RuntimeException('Stripe is unreachable.', 0, $e);
+        }
+
+        if ($session->failed()) {
+            throw new RuntimeException('Stripe error '.$session->status().': '.$session->body());
+        }
+
+        return match ($session->json('status')) {
+            'expired' => true,
+            'complete' => false,
+            default => throw new RuntimeException('Stripe could not expire the session: '.$expire->body()),
+        };
+    }
 }

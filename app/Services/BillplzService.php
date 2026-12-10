@@ -7,6 +7,7 @@ use App\Models\Payment;
 use App\Models\User;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Illuminate\Http\Client\ConnectionException;
 use RuntimeException;
 
 class BillplzService
@@ -44,6 +45,50 @@ class BillplzService
         }
 
         return $response->json();
+    }
+
+        /**
+     * Deletes an unpaid bill. Returns true if the bill is now deleted (or already was),
+     * false if it has been paid and so cannot be deleted.
+     */
+    public function voidBill(string $billId): bool
+    {
+        try {
+            $bill = Http::withBasicAuth(config('services.billplz.key'), '')
+                ->timeout(15)
+                ->get($this->baseUrl()."/bills/{$billId}");
+
+            if ($bill->failed()) {
+                throw new RuntimeException('Billplz error '.$bill->status().': '.$bill->body());
+            }
+
+            $state = $bill->json('state');
+
+            if ($state === 'paid') {
+                return false;
+            }
+
+            if ($state === 'deleted') {
+                return true;
+            }
+
+            $delete = Http::withBasicAuth(config('services.billplz.key'), '')
+                ->timeout(15)
+                ->delete($this->baseUrl()."/bills/{$billId}");
+        } catch (ConnectionException $e) {
+            throw new RuntimeException('Billplz is unreachable.', 0, $e);
+        }
+
+        // 422 means it was paid in the meantime
+        if ($delete->status() === 422) {
+            return false;
+        }
+
+        if ($delete->failed()) {
+            throw new RuntimeException('Billplz error '.$delete->status().': '.$delete->body());
+        }
+
+        return true;
     }
 
     public function verifySignature(array $params, string $prefix = ''): bool

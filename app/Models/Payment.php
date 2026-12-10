@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Payment extends Model
 {
-   protected $fillable = ['invoice_id', 'paid_by', 'verified_by', 'method', 'amount', 'status', 'proof_path', 'note', 'verified_at','billplz_bill_id','billplz_url','stripe_session_id','stripe_url'];
+   protected $fillable = ['invoice_id', 'paid_by', 'verified_by', 'method', 'amount', 'status', 'proof_path', 'note', 'verified_at','billplz_bill_id','billplz_url','stripe_session_id','stripe_url','review_note'];
    
    protected function casts(): array
     {

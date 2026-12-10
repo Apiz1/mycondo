@@ -47,6 +47,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/announcements/{announcement}', [AnnouncementController::class, 'show']);
         Route::post('/invoices/{invoice}/pay/billplz', [BillplzPaymentController::class, 'store'])->middleware('role:resident');
         Route::post('/invoices/{invoice}/pay/stripe', [StripePaymentController::class, 'store'])->middleware('role:resident');
+        Route::post('/payments/{payment}/cancel', [PaymentController::class, 'cancel'])->middleware('role:resident');
         Route::get('/activity-logs', [ActivityLogController::class, 'index'])->middleware('role:admin');
         Route::get('/bookings', [BookingController::class, 'index'])->middleware('role:resident,committee');
         Route::post('/bookings/{booking}/cancel', [BookingController::class, 'cancel'])->middleware('role:resident,committee');
