@@ -16,7 +16,7 @@ use App\Services\PaymentSettlement;
 
 class StripeWebhookController extends Controller
 {
-    public function __invoke(Request $request, BillplzService $billplz, PaymentSettlement $settlement)
+    public function __invoke(Request $request, StripeService $stripe, PaymentSettlement $settlement)
     {
         $payload = $request->getContent();
 
