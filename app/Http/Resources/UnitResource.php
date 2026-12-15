@@ -18,6 +18,7 @@ class UnitResource extends JsonResource
             'id' => $this->id,
             'block' => $this->block,
             'unit_number' => $this->unit_number,
+            'label' => $this->label,
             'unit_type' => new UnitTypeResource($this->whenLoaded('unitType')),
         ];
     }

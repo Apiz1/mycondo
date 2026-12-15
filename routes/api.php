@@ -89,6 +89,7 @@ Route::prefix('v1')->group(function () {
             Route::get('/units/{unit}/residents', [ResidencyController::class, 'index']);
             Route::post('/units/{unit}/residents', [ResidencyController::class, 'store']);
             Route::patch('/residencies/{residency}/move-out', [ResidencyController::class, 'moveOut']);
+            Route::patch('/residencies/{residency}/resident', [ResidencyController::class, 'updateResident']);
             Route::post('/facilities', [FacilityController::class, 'store']);
             Route::put('/facilities/{facility}', [FacilityController::class, 'update']);
             Route::post('/bookings/{booking}/approve', [BookingController::class, 'approve']);

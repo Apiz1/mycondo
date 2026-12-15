@@ -64,6 +64,21 @@ class ResidencyController extends Controller
         });
     }
 
+    public function updateResident(Request $request, Residency $residency)
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'phone' => ['nullable', 'string', 'max:30'],
+        ]);
+
+        // Only name and phone can change here, never email, password or role
+        $residency->user->update($data);
+
+        ActivityLog::record('resident.updated', "Updated details of {$residency->user->name}", $residency, ['unit_id' => $residency->unit_id]);
+
+        return new ResidencyResource($residency->load('user'));
+    }
+
     public function moveOut(Request $request, Residency $residency)
     {
         $rules = ['nullable', 'date', 'before_or_equal:today'];
