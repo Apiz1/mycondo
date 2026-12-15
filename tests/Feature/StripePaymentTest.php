@@ -253,4 +253,171 @@ class StripePaymentTest extends TestCase
         $this->assertSame(PaymentStatus::Cancelled, $payment->fresh()->status);
         $this->assertSame(InvoiceStatus::Paid, $this->ownInvoice->fresh()->status);
     }
+
+        private function transferPayment(): Payment
+    {
+        return Payment::create([
+            'invoice_id' => $this->ownInvoice->id,
+            'paid_by' => $this->resident->id,
+            'method' => PaymentMethod::Transfer,
+            'amount' => 150,
+            'status' => PaymentStatus::Pending,
+        ]);
+    }
+
+    public function test_resident_can_cancel_a_pending_stripe_payment(): void
+    {
+        $payment = $this->pendingStripePayment();
+        $this->fakeStripe();
+        Sanctum::actingAs($this->resident);
+
+        $this->postJson("/api/v1/payments/{$payment->id}/cancel")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'cancelled');
+
+        $this->assertSame(PaymentStatus::Cancelled, $payment->fresh()->status);
+        $this->assertSame(InvoiceStatus::Unpaid, $this->ownInvoice->fresh()->status);
+
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/cs_test_123/expire'));
+    }
+
+    public function test_cancelling_an_already_cancelled_payment_is_fine(): void
+    {
+        $payment = $this->pendingStripePayment(PaymentStatus::Cancelled);
+        Http::fake();
+        Sanctum::actingAs($this->resident);
+
+        $this->postJson("/api/v1/payments/{$payment->id}/cancel")->assertOk();
+
+        Http::assertNothingSent();
+    }
+
+    public function test_an_approved_payment_cannot_be_cancelled(): void
+    {
+        $payment = $this->pendingStripePayment(PaymentStatus::Approved);
+        Http::fake();
+        Sanctum::actingAs($this->resident);
+
+        $this->postJson("/api/v1/payments/{$payment->id}/cancel")->assertStatus(409);
+
+        $this->assertSame(PaymentStatus::Approved, $payment->fresh()->status);
+    }
+
+    public function test_a_session_the_customer_already_completed_cannot_be_cancelled(): void
+    {
+        $payment = $this->pendingStripePayment();
+        Http::fake([
+            'api.stripe.com/v1/checkout/sessions/cs_test_123/expire' => Http::response(['error' => 'not open'], 400),
+            'api.stripe.com/v1/checkout/sessions/cs_test_123' => Http::response(['status' => 'complete'], 200),
+        ]);
+        Sanctum::actingAs($this->resident);
+
+        $this->postJson("/api/v1/payments/{$payment->id}/cancel")->assertStatus(409);
+
+        $this->assertSame(PaymentStatus::Pending, $payment->fresh()->status);
+    }
+
+    public function test_cancel_returns_502_when_stripe_is_down(): void
+    {
+        $payment = $this->pendingStripePayment();
+        Http::fake(['api.stripe.com/*' => Http::response(['error' => 'down'], 500)]);
+        Sanctum::actingAs($this->resident);
+
+        $this->postJson("/api/v1/payments/{$payment->id}/cancel")->assertStatus(502);
+
+        $this->assertSame(PaymentStatus::Pending, $payment->fresh()->status);
+    }
+
+    public function test_a_transfer_payment_cannot_be_cancelled_here(): void
+    {
+        $payment = $this->transferPayment();
+        Sanctum::actingAs($this->resident);
+
+        $this->postJson("/api/v1/payments/{$payment->id}/cancel")->assertStatus(409);
+
+        $this->assertSame(PaymentStatus::Pending, $payment->fresh()->status);
+    }
+
+    public function test_another_resident_cannot_cancel_my_payment(): void
+    {
+        $payment = $this->pendingStripePayment();
+        Http::fake();
+        $stranger = User::factory()->create(['role' => UserRole::Resident]);
+        Sanctum::actingAs($stranger);
+
+        $this->postJson("/api/v1/payments/{$payment->id}/cancel")->assertForbidden();
+
+        $this->assertSame(PaymentStatus::Pending, $payment->fresh()->status);
+    }
+
+    public function test_committee_cannot_approve_an_online_payment(): void
+    {
+        $payment = $this->pendingStripePayment();
+        Sanctum::actingAs(User::factory()->create(['role' => UserRole::Committee]));
+
+        $this->postJson("/api/v1/payments/{$payment->id}/approve")->assertStatus(409);
+
+        $this->assertSame(PaymentStatus::Pending, $payment->fresh()->status);
+        $this->assertSame(InvoiceStatus::Unpaid, $this->ownInvoice->fresh()->status);
+    }
+
+    public function test_committee_cannot_reject_an_online_payment(): void
+    {
+        $payment = $this->pendingStripePayment();
+        Sanctum::actingAs(User::factory()->create(['role' => UserRole::Committee]));
+
+        $this->postJson("/api/v1/payments/{$payment->id}/reject", ['review_note' => 'No'])
+            ->assertStatus(409);
+
+        $this->assertSame(PaymentStatus::Pending, $payment->fresh()->status);
+    }
+
+    public function test_committee_can_still_approve_a_transfer_payment(): void
+    {
+        $payment = $this->transferPayment();
+        Sanctum::actingAs(User::factory()->create(['role' => UserRole::Committee]));
+
+        $this->postJson("/api/v1/payments/{$payment->id}/approve")->assertOk();
+
+        $this->assertSame(PaymentStatus::Approved, $payment->fresh()->status);
+        $this->assertSame(InvoiceStatus::Paid, $this->ownInvoice->fresh()->status);
+    }
+
+    public function test_the_stale_command_cancels_old_pending_online_payments_only(): void
+    {
+        $this->fakeStripe();
+
+        $old = $this->pendingStripePayment();
+        $old->forceFill(['created_at' => now()->subHours(25)])->save();
+
+        $oldTransfer = $this->transferPayment();
+        $oldTransfer->forceFill(['created_at' => now()->subHours(25)])->save();
+
+        $this->artisan('payments:cancel-stale')->assertSuccessful();
+
+        $this->assertSame(PaymentStatus::Cancelled, $old->fresh()->status);
+        $this->assertSame(PaymentStatus::Pending, $oldTransfer->fresh()->status);
+    }
+
+    public function test_the_stale_command_leaves_recent_payments_alone(): void
+    {
+        $payment = $this->pendingStripePayment();
+        Http::fake();
+
+        $this->artisan('payments:cancel-stale')->assertSuccessful();
+
+        $this->assertSame(PaymentStatus::Pending, $payment->fresh()->status);
+        Http::assertNothingSent();
+    }
+
+    public function test_the_stale_command_keeps_a_payment_pending_when_stripe_is_down(): void
+    {
+        $payment = $this->pendingStripePayment();
+        $payment->forceFill(['created_at' => now()->subHours(25)])->save();
+        Http::fake(['api.stripe.com/*' => Http::response(['error' => 'down'], 500)]);
+
+        $this->artisan('payments:cancel-stale')->assertSuccessful();
+
+        $this->assertSame(PaymentStatus::Pending, $payment->fresh()->status);
+    }
 }
