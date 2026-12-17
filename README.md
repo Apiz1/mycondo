@@ -1,21 +1,29 @@
 # MyCondo
 
+[![Tests](https://github.com/Apiz1/mycondo/actions/workflows/tests.yml/badge.svg)](https://github.com/Apiz1/mycondo/actions/workflows/tests.yml)
+
 A backend API for running a condominium or gated community: monthly maintenance fees, online and manual payments, facility bookings, complaints, visitor passes with gate check-in, announcements and in-app notifications.
 
-Built with **Laravel**, **PostgreSQL** and **Laravel Sanctum**, with a 115-test feature suite.
+Built with **Laravel 13**, **PostgreSQL** and **Laravel Sanctum**. It has a 168-test feature suite that runs on GitHub Actions against PostgreSQL 16.
 
-> This repository is the API only. A manual-testing Postman collection covering every endpoint is included.
+## The three repositories
+
+| Part | Stack | Repo | Live |
+|---|---|---|---|
+| **API** (this repo) | Laravel, PostgreSQL, Sanctum | [mycondo](https://github.com/Apiz1/mycondo) | https://mycondo-api.tukang-perak.com/api/v1 |
+| **Web** (all roles) | Vite, React, TypeScript, Tailwind | [mycondo-web](https://github.com/Apiz1/mycondo-web) | https://mycondo-web-flax.vercel.app |
+| **Mobile** (residents) | Expo Router, React Native, TypeScript | [mycondo-mobile](https://github.com/Apiz1/mycondo-mobile) | Expo Go |
 
 ## Features
 
 | Area | What it does |
 |---|---|
 | **Units and residents** | Units with unit types (each with a monthly fee). Residents are linked to units as owner or tenant, with move-in and move-out dates. Moving out immediately ends access to that unit's data. |
-| **Fees and invoices** | One invoice per unit per month, with the fee copied from the unit type at generation time. A scheduled command marks unpaid invoices overdue. |
-| **Payments** | Bank transfer with proof upload, reviewed by the committee (approve or reject with a reason), or online through **Billplz** with a signed webhook. |
-| **Facility bookings** | Residents book facilities such as a function hall. Opening hours, maximum duration and approval rules are enforced, and **double-booking is impossible at the database level**. |
+| **Fees and invoices** | One invoice per unit per month, with the fee copied from the unit type at generation time. Scheduled commands generate invoices on the 1st and mark unpaid ones overdue. |
+| **Payments** | Bank transfer with proof upload, reviewed by the committee (approve or reject with a reason), or online through **Billplz** or **Stripe Checkout**, both with signed webhooks. |
+| **Facility bookings** | Residents book facilities such as a function hall in half-hour slots. Opening hours, maximum duration and approval rules are enforced, and **double-booking is impossible at the database level** (a PostgreSQL exclusion constraint). |
 | **Complaints** | Residents file complaints (optional photo) for their unit. The committee moves them through statuses, and the unit and committee can comment. |
-| **Visitor passes** | Residents register visitors and get a pass code. Security checks visitors in and out at the gate. |
+| **Visitor passes** | Residents register visitors and get a pass code and QR code. Security checks visitors in and out at the gate, by typing the code or scanning the QR. |
 | **Announcements** | The committee posts announcements (pinned ones first). Every active resident is notified. |
 | **Notifications** | In-app notifications through Laravel's `database` channel, with endpoints to list, count unread and mark as read. |
 | **Activity log** | Every important action is logged with the actor. Security events are logged separately and admins can filter by category. |
@@ -25,154 +33,92 @@ Built with **Laravel**, **PostgreSQL** and **Laravel Sanctum**, with a 115-test 
 | Role | Can do |
 |---|---|
 | `resident` | See their own unit's invoices, pay, book facilities, file complaints, register visitors, read announcements |
-| `committee` | Manage units and residents, review payments and bookings, post announcements, manage facilities, handle complaints, see the visitor log |
-| `admin` |  Everything the committee can do, plus manage staff accounts (create committee and security users, deactivate or reactivate accounts, reset passwords) and read the activity log ||
+| `committee` | Manage units and residents, review transfer payments and bookings, post announcements, manage facilities, handle complaints, see the visitor log |
+| `admin` | Everything the committee can do, plus manage staff accounts (create committee and security users, deactivate or reactivate accounts, reset passwords) and read the activity log |
 | `security` | Check visitors in and out at the gate |
 
-Every role also has its own notification inbox.
+The mobile app is for residents only. Staff use the web app.
 
-## Design decisions worth reading
+## Online payments
 
-**Double-booking is prevented by the database, not just by code.** The application checks for overlaps, but the real guarantee is a PostgreSQL exclusion constraint on the booking time range. If two requests race for the same slot, the database refuses the second one (error `23P01`) and the API returns `409 Conflict`. A test proves the constraint on its own, without going through the API.
+1. The resident starts a payment on an unpaid invoice (`POST /invoices/{invoice}/pay/stripe` or `/pay/billplz`). The API creates a gateway session and returns its payment URL.
+2. The resident pays on the gateway's page.
+3. The gateway calls a webhook (`/api/webhooks/stripe` or `/api/webhooks/billplz`). The API verifies the signature, checks the amount, and marks the payment approved and the invoice paid. Replayed webhooks change nothing.
+4. A resident can cancel a pending online payment (`POST /payments/{payment}/cancel`). The gateway session is voided first, then the payment is marked cancelled.
+5. A payment that arrives after a cancel is still approved. If the invoice was already paid another way, it is logged as a security event so a refund can be made.
+6. Online payments that are never completed are cancelled automatically after 24 hours (`payments:cancel-stale`, hourly).
+7. The committee can approve or reject transfer payments only. Online payments are confirmed by the gateway.
 
-**Payments are idempotent and verified.** The Billplz webhook checks the signature before doing anything. A forged callback gets `403` and is written to the activity log as a security event. A callback for an unknown bill is acknowledged and ignored, a callback that says "not paid" leaves the payment pending, and a callback with the wrong amount leaves it pending for a human to look at. A repeated callback changes nothing.
+## Scheduled commands
 
-**Reviews cannot be applied twice.** Approving or rejecting a payment, approving or rejecting a booking and changing a complaint status all run inside a transaction that locks the row with `lockForUpdate()`. Two committee members clicking at once cannot both succeed, and the second gets `409`.
-
-**One active residency per person per unit** is enforced by a partial unique index, so a duplicate cannot be created even by a race.
-
-**Private files stay private.** Payment proofs and complaint photos are stored outside public storage and served through authorized endpoints. A neighbour cannot open them.
-
-**Authorization is layered.** Role middleware on the route group, Gates and policies for per-record checks (for example, paying only your own unit's invoice), and queries scoped to the logged-in user (for example, a notification of another user returns `404`).
-
-**Rate limits** protect the login (5 per minute), the Billplz webhook (60 per minute) and the gate endpoints (30 per minute).
-
-**Notifications fire only on real changes.** A complaint set to the same status notifies nobody. Marking invoices overdue is safe to repeat, so each resident gets exactly one overdue notification. An announcement reaches each active resident once, even if they live in two units, and not the person who posted it.
-
-**Deactivating an account takes effect immediately.** Deactivating a user (or resetting their password) also deletes their access tokens, so an open session cannot keep working until it expires. Admins cannot deactivate their own account, can only create committee and security accounts through this API (residents come through the residency flow), and every action is written to the activity log without ever logging the password.
-
-## Notifications
-
-All use the `database` channel and are returned in a consistent shape (`type`, `title`, `message` plus the related ids).
-
-| Type | Sent to | When |
+| Command | When | What |
 |---|---|---|
-| `payment.approved` / `payment.rejected` | The resident who paid | The committee reviews a transfer, or Billplz confirms an online payment |
-| `invoice.overdue` | Active residents of the unit | The overdue command marks the invoice overdue |
-| `booking.approved` / `booking.rejected` | The resident who booked | The committee reviews the booking |
-| `booking.cancelled` | The resident who booked | The committee cancels it (not when they cancel their own) |
-| `complaint.status_changed` | The resident who filed it | The committee changes the status |
-| `announcement.posted` | All active residents | The committee posts an announcement |
+| `invoices:generate` | 1st of each month, 00:05 | Creates the month's invoice for every unit (safe to run twice) |
+| `invoices:mark-overdue` | Daily, 00:10 | Marks unpaid invoices past their due date as overdue |
+| `payments:cancel-stale` | Hourly | Cancels online payments not completed within 24 hours |
+| `model:prune` | Daily | Removes expired records |
 
-## Tech stack
+Production needs one cron entry: `* * * * * cd /path/to/app && php artisan schedule:run`
 
-- PHP 8.3+, Laravel 13
-- PostgreSQL
-- Laravel Sanctum (token authentication)
-- Laravel Sail (Docker development environment)
-- PHPUnit 12, Laravel Pint
-- Billplz (sandbox) for online payments
+## API conventions
 
-## Getting started
+JSON only, with `Accept: application/json` and `Authorization: Bearer <token>`. Lists return `{ data, meta }`. Validation errors return `422` with `{ message, errors }`. Routes are under `/api/v1`.
 
-Requires Docker. On Windows, run these commands from WSL.
+## Run it locally (Laravel Sail)
 
 ```bash
-git clone <your-repo-url> mycondo
+git clone https://github.com/Apiz1/mycondo.git
 cd mycondo
-
 cp .env.example .env
-
-# Install dependencies and start the containers
-docker run --rm -v "$(pwd)":/var/www/html -w /var/www/html laravelsail/php83-composer:latest composer install --ignore-platform-reqs
-./vendor/bin/sail up -d
-
-sail artisan key:generate
-sail artisan migrate --seed
 ```
 
-The API is then available at `http://localhost/api/v1`.
+In `.env`, switch the database to PostgreSQL:
 
-Add your Billplz sandbox credentials to `.env` to try online payments.
+```
+DB_CONNECTION=pgsql
+DB_HOST=pgsql
+DB_PORT=5432
+DB_DATABASE=laravel
+DB_USERNAME=sail
+DB_PASSWORD=password
+```
 
-### Running the tests
+Then:
 
 ```bash
-sail artisan test
+docker run --rm -v "$(pwd)":/app -w /app composer:latest composer install --ignore-platform-reqs
+./vendor/bin/sail up -d
+./vendor/bin/sail artisan key:generate
+./vendor/bin/sail artisan migrate --seed
 ```
 
-The suite runs against a separate PostgreSQL database, because the booking constraint is a PostgreSQL feature.
+The API is now at `http://localhost/api/v1`.
 
-### Console commands
+Payment gateway keys (Stripe, Billplz) are read from `config/services.php`. Stripe and Billplz cannot call `localhost`, so test real payments on a deployed site, with ngrok, or with the Postman webhook simulators.
 
-| Command | Purpose |
+## Demo accounts
+
+`php artisan migrate --seed` creates one account per role, a few units, two facilities and the current month's invoices. The password for all of them is `DEMO_PASSWORD`.
+
+| Role | Email |
 |---|---|
-| `sail artisan invoices:generate --month=2026-11` | Creates one invoice per unit for the month. Safe to run twice. |
-| `sail artisan invoices:mark-overdue` | Marks unpaid invoices past their due date as overdue and notifies the unit's residents. Safe to run twice. |
+| Admin | admin@mycondo.test |
+| Committee | committee@mycondo.test |
+| Resident | resident@mycondo.test |
+| Security | security@mycondo.test |
 
-## Trying it out
+## Tests and CI
 
-Import `MyCondo_postman_collection.json` into Postman. It contains every endpoint grouped by role, saves the login tokens automatically, and includes a Billplz callback simulator (valid, forged, wrong amount and not paid).
+```bash
+./vendor/bin/sail artisan test
+```
 
-1. Run the four requests in **1. Login** first.
-2. Use the role folders (**Resident**, **Committee**, **Admin**, **Security**).
-3. Demo resident login: `resident@mycondo.test` / `password`. The other roles are in the collection.
+The suite covers fees, bookings, complaints, visitors, notifications, roles, and both payment gateways (signed webhooks, amount mismatch, replayed webhooks, cancel, late payment, stale-payment command). GitHub Actions runs it on every push to `master` and every pull request, against PostgreSQL 16 and PHP 8.5. PostgreSQL is required because the booking exclusion constraint does not exist in SQLite.
 
-## API overview
+## Postman
 
-Base URL: `/api/v1`. Everything except login needs a `Bearer` token.
+[`MyCondo_postman_collection.json`](MyCondo_postman_collection.json) covers every endpoint, including simulators for the Stripe and Billplz callbacks. Import it into Postman and set `base_url` to your API.
 
-| Method | Endpoint | Roles |
-|---|---|---|
-| POST | `/login` | public |
-| POST | `/logout`, GET `/me` | any |
-| GET | `/invoices`, `/invoices/{id}` | resident, committee |
-| POST | `/invoices/{id}/payments` | resident (bank transfer with proof) |
-| POST | `/invoices/{id}/pay/billplz` | resident (online) |
-| GET | `/payments`, `/payments/{id}/proof` | committee |
-| POST | `/payments/{id}/approve`, `/payments/{id}/reject` | committee |
-| GET | `/facilities`, `/facilities/{id}/availability` | any |
-| POST | `/facilities/{id}/bookings` | resident |
-| GET | `/bookings` | resident (own), committee (all) |
-| POST | `/bookings/{id}/cancel` | resident (own), committee |
-| POST | `/bookings/{id}/approve`, `/bookings/{id}/reject` | committee |
-| GET, POST | `/complaints` | resident (own unit), committee |
-| GET | `/complaints/{id}`, `/complaints/{id}/photo` | unit residents, committee |
-| POST | `/complaints/{id}/comments` | unit residents, committee |
-| PATCH | `/complaints/{id}/status` | committee |
-| POST, GET | `/visitors` | resident (register), resident and committee (list) |
-| POST | `/visitors/{id}/cancel` | resident, committee |
-| GET | `/gate/expected` | security |
-| POST | `/gate/check-in`, `/gate/check-out` | security |
-| GET | `/announcements`, `/announcements/{id}` | any |
-| POST, PUT, DELETE | `/announcements` | committee |
-| GET, POST, PATCH, DELETE | `/units`, `/units/{id}/residents`, `/residencies/{id}/move-out` | committee |
-| POST, PUT | `/facilities`, `/facilities/{id}` | committee |
-| GET | `/activity-logs` | admin |
-| GET | `/users` (`?role=`, `?status=`, `?search=`) | admin |
-| POST | `/users` (creates committee or security accounts) | admin |
-| PATCH | `/users/{id}/deactivate`, `/users/{id}/activate` | admin |
-| POST | `/users/{id}/reset-password` | admin |
-| GET | `/notifications` (`?unread=1`) | any |
-| GET | `/notifications/unread-count` | any |
-| PATCH | `/notifications/{id}/read` | any |
-| POST | `/notifications/read-all` | any |
-| POST | `/api/webhooks/billplz` | Billplz (signature verified) |
+## Deployment
 
-## Tests
-
-125 feature tests cover:
-
-- **Fees and payments**: invoice visibility by unit, proof upload, one pending payment per invoice, approval and rejection, no double review
-- **Billplz**: starting a payment, valid, repeated, forged, unpaid, wrong-amount and unknown-bill callbacks
-- **Bookings**: opening hours, maximum duration, half-hour slots, past bookings, overlaps (including the database constraint itself), cancellation and approval rules
-- **Complaints**: unit scoping, photo privacy, status flow, comments, closed complaints
-- **Visitors and gate**: pass limits, single use, wrong day, cancelled passes, check-in and check-out
-- **Residents**: linking, duplicates, moving out
-- **Notifications**: the endpoints, plus a test for every trigger, including the cases where nothing should be sent
-- **Activity log**: login events, security events, filtering, pruning after 90 days
-- **Admin user management**: role-restricted access, creating staff accounts, duplicate emails, deactivation blocking login and ending sessions, no self-deactivation, password reset
-
-## Author
-
-Built by Muhammad Hafiz bin Ridzuan (Apiz) as a portfolio project.
+The live API runs on a DigitalOcean droplet (nginx, PHP-FPM, PostgreSQL 16) behind Cloudflare. Deploy by pulling `master` on the server. After changing `.env`, run `php artisan config:cache` and reload PHP-FPM.
